@@ -1,0 +1,33 @@
+# --------------------------------------------------------------------------- #
+# CloudThrift - Stack de test local
+# --------------------------------------------------------------------------- #
+# Lancement :  docker compose up --build
+# Frontend  :  http://localhost:8080
+# API/docs  :  http://localhost:8000/docs
+# --------------------------------------------------------------------------- #
+services:
+
+  backend:
+    build: ./backend
+    container_name: cloudthrift-backend
+    ports:
+      - "8000:8000"
+    environment:
+      AWS_REGION: ${AWS_REGION:-eu-west-3}
+      # Décommente et renseigne pour scanner un VRAI compte AWS en local.
+      # En production sur AWS, NE PAS mettre de clés ici : utilise un rôle IAM.
+      # AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      # AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      #
+      # DATABASE_URL est optionnel : l'app tourne en mode mémoire sans lui.
+      # DATABASE_URL: ${DATABASE_URL}
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    container_name: cloudthrift-frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+    restart: unless-stopped

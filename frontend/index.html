@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CloudThrift · FinOps Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 min-h-screen text-slate-800">
+
+    <!-- En-tête -->
+    <header class="bg-slate-900 text-white shadow">
+        <div class="max-w-5xl mx-auto px-6 py-4 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+                <span class="text-2xl">💸</span>
+                <h1 class="text-xl font-bold tracking-tight">CloudThrift</h1>
+            </div>
+            <span id="source-badge" class="text-xs px-2 py-1 rounded-full bg-slate-700">…</span>
+        </div>
+    </header>
+
+    <main class="max-w-5xl mx-auto px-6 py-8">
+
+        <!-- Bannière d'économies -->
+        <section class="bg-gradient-to-r from-emerald-500 to-green-600 text-white rounded-2xl shadow-lg p-8 mb-8">
+            <p class="text-sm uppercase tracking-wide opacity-90">Économies potentielles</p>
+            <p class="text-4xl md:text-5xl font-extrabold mt-1">
+                Vous pouvez économiser <span id="total-waste">…</span> / mois
+            </p>
+            <p class="text-sm mt-2 opacity-90">
+                <span id="resource-count">0</span> ressource(s) inutilisée(s) détectée(s).
+            </p>
+        </section>
+
+        <!-- Barre d'actions -->
+        <div class="flex items-center justify-between mb-4">
+            <h2 class="text-lg font-semibold">Ressources inutilisées</h2>
+            <div class="flex gap-2">
+                <button id="refresh-btn"
+                    class="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-sm font-medium transition">
+                    🔄 Rafraîchir
+                </button>
+                <button id="cleanup-all-btn"
+                    class="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold transition disabled:opacity-50">
+                    🧹 Tout nettoyer
+                </button>
+            </div>
+        </div>
+
+        <!-- Tableau des ressources -->
+        <div class="bg-white rounded-xl shadow overflow-hidden">
+            <table class="w-full text-sm">
+                <thead class="bg-slate-50 text-slate-500 uppercase text-xs">
+                    <tr>
+                        <th class="text-left px-4 py-3">Identifiant</th>
+                        <th class="text-left px-4 py-3">Type</th>
+                        <th class="text-left px-4 py-3">Détails</th>
+                        <th class="text-right px-4 py-3">Coût / mois</th>
+                        <th class="text-right px-4 py-3">Action</th>
+                    </tr>
+                </thead>
+                <tbody id="resources-body" class="divide-y divide-slate-100">
+                    <tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">Chargement…</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <p id="status-msg" class="text-sm text-slate-500 mt-4 h-5"></p>
+    </main>
+
+    <script>
+        // Nginx fait le reverse-proxy de /api vers le backend : chemin relatif.
+        const API_BASE = "/api";
+
+        const fmt = (n) => "$" + Number(n).toFixed(2);
+
+        async function loadCosts() {
+            setStatus("Scan en cours…");
+            try {
+                const res = await fetch(`${API_BASE}/costs`);
+                const data = await res.json();
+                render(data);
+                setStatus("");
+            } catch (e) {
+                setStatus("❌ Impossible de joindre l'API backend.");
+                document.getElementById("resources-body").innerHTML =
+                    `<tr><td colspan="5" class="px-4 py-8 text-center text-red-500">Erreur de connexion à l'API.</td></tr>`;
+            }
+        }
+
+        function render(data) {
+            document.getElementById("total-waste").textContent = fmt(data.total_monthly_waste);
+            document.getElementById("resource-count").textContent = data.count;
+
+            const badge = document.getElementById("source-badge");
+            if (data.data_source === "aws") {
+                badge.textContent = "🟢 Données AWS en direct";
+                badge.className = "text-xs px-2 py-1 rounded-full bg-emerald-700";
+            } else {
+                badge.textContent = "🟡 Mode démo (sans AWS)";
+                badge.className = "text-xs px-2 py-1 rounded-full bg-amber-600";
+            }
+
+            const body = document.getElementById("resources-body");
+            if (!data.resources.length) {
+                body.innerHTML = `<tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">🎉 Aucune ressource gaspillée !</td></tr>`;
+                return;
+            }
+
+            body.innerHTML = data.resources.map((r) => `
+                <tr>
+                    <td class="px-4 py-3 font-mono text-xs">${r.id}</td>
+                    <td class="px-4 py-3">
+                        <span class="px-2 py-0.5 rounded text-xs ${r.type.includes('EBS') ? 'bg-blue-100 text-blue-700' : 'bg-purple-100 text-purple-700'}">
+                            ${r.type}
+                        </span>
+                    </td>
+                    <td class="px-4 py-3 text-slate-600">${r.details}</td>
+                    <td class="px-4 py-3 text-right font-semibold">${fmt(r.monthly_cost)}</td>
+                    <td class="px-4 py-3 text-right">
+                        <button onclick="cleanup(['${r.id}'])"
+                            class="px-3 py-1 rounded bg-red-100 hover:bg-red-200 text-red-700 text-xs font-medium transition">
+                            Supprimer
+                        </button>
+                    </td>
+                </tr>
+            `).join("");
+        }
+
+        async function cleanup(ids) {
+            if (!ids.length) return;
+            if (!confirm(`Supprimer ${ids.length} ressource(s) ? Cette action est irréversible.`)) return;
+            setStatus("Suppression en cours…");
+            try {
+                const res = await fetch(`${API_BASE}/cleanup`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ resource_ids: ids }),
+                });
+                const data = await res.json();
+                setStatus(`✅ ${data.deleted} ressource(s) supprimée(s).`);
+                await loadCosts();
+            } catch (e) {
+                setStatus("❌ Échec de la suppression.");
+            }
+        }
+
+        function cleanupAll() {
+            const ids = [...document.querySelectorAll("#resources-body button[onclick^='cleanup']")]
+                .map((b) => b.getAttribute("onclick").match(/'([^']+)'/)[1]);
+            cleanup(ids);
+        }
+
+        function setStatus(msg) {
+            document.getElementById("status-msg").textContent = msg;
+        }
+
+        document.getElementById("refresh-btn").addEventListener("click", loadCosts);
+        document.getElementById("cleanup-all-btn").addEventListener("click", cleanupAll);
+
+        loadCosts();
+    </script>
+</body>
+</html>
